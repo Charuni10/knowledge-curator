@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "knowledge-curator"
+version = "0.1.0"
+description = "Ingest, summarize, categorize, and order saved links into a study path."
+requires-python = ">=3.10"
+dependencies = [
+    "trafilatura>=1.9",
+    "youtube-transcript-api>=0.6",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
