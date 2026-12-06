@@ -10,6 +10,7 @@ requires-python = ">=3.10"
 dependencies = [
     "trafilatura>=1.9",
     "youtube-transcript-api>=0.6",
+    "requests>=2.31",
 ]
 
 [tool.setuptools.packages.find]

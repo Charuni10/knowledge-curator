@@ -25,13 +25,14 @@ an organized, queryable study plan.
 
 ## Status
 
-Early build. Current milestone: ingestion.
+Early build. Current milestone: summarization & categorization.
 
 - [x] Project scaffold
 - [x] Blog ingestion (`trafilatura`)
 - [x] YouTube transcript ingestion
 - [x] Local SQLite storage for raw ingested resources
-- [ ] LLM summarization + auto-categorization
+- [x] LLM summarization + auto-categorization (pluggable backend — free/local via Ollama by default, OpenAI supported)
+- [x] Manual-paste ingestion path for LinkedIn posts (no public scraping API)
 - [ ] Neo4j topic graph + study-path generation
 - [ ] RAG chat over saved resources
 - [ ] MCP server (add/search/study-path tools)
@@ -43,18 +44,45 @@ Early build. Current milestone: ingestion.
 ```bash
 pip install -r requirements.txt
 
-# Add a blog post
+# Add a blog post (summarized + categorized automatically via a local LLM)
 python -m knowledge_curator add "https://example.com/some-post"
 
 # Add a YouTube video
 python -m knowledge_curator add "https://www.youtube.com/watch?v=VIDEO_ID"
 
-# List what's been saved so far
+# Add a LinkedIn post (or anything else) by pasting its text manually
+python -m knowledge_curator add-text "https://www.linkedin.com/posts/..." --title "..." --file post.txt
+
+# Skip LLM enrichment (fast ingestion only, e.g. offline or for CI)
+python -m knowledge_curator add "https://example.com/some-post" --skip-llm
+
+# List what's been saved so far, with category and summary
 python -m knowledge_curator list
 ```
 
-Ingested resources (title, source, raw extracted text) are stored in `knowledge.db`
-(SQLite) in the current directory.
+Ingested resources (title, source, raw extracted text, summary, key points, category) are
+stored in `knowledge.db` (SQLite) in the current directory.
+
+### LLM backend
+
+Summarization/categorization runs through a swappable `LLMClient` interface
+(`src/knowledge_curator/llm/`). Default is **Ollama**, running locally for free:
+
+```bash
+ollama pull mistral   # one-time
+ollama serve          # if not already running
+```
+
+To use OpenAI instead:
+
+```bash
+pip install openai
+export OPENAI_API_KEY=sk-...
+export KC_LLM_PROVIDER=openai
+```
+
+Adding another provider (Azure OpenAI, Bedrock, ...) means implementing the one-method
+`LLMClient` protocol and registering it in `llm/factory.py` — no other code changes.
 
 ## Development
 

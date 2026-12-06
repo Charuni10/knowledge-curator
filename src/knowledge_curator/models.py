@@ -1,13 +1,15 @@
 """SQLite-backed storage for ingested resources.
 
-Minimal on purpose: this is the week-1 ingestion milestone. Summarization,
-tagging, and the Neo4j study graph land in later milestones (see README).
+Week 1 added raw ingestion. Week 2 adds LLM-generated enrichment (summary,
+key points, category) as columns on the same row, set in a second pass after
+ingestion so a slow/unavailable LLM never blocks saving the raw content.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -20,9 +22,22 @@ CREATE TABLE IF NOT EXISTS resources (
     source_type TEXT NOT NULL,
     title TEXT,
     content TEXT NOT NULL,
-    added_at TEXT NOT NULL
+    added_at TEXT NOT NULL,
+    summary TEXT,
+    key_points TEXT,
+    category TEXT,
+    is_new_category INTEGER
 );
 """
+
+# Columns added after the original Week 1 schema. Added via ALTER TABLE so an
+# existing knowledge.db from Week 1 keeps working without manual migration.
+_ENRICHMENT_COLUMNS = {
+    "summary": "TEXT",
+    "key_points": "TEXT",
+    "category": "TEXT",
+    "is_new_category": "INTEGER",
+}
 
 
 @dataclass
@@ -33,6 +48,10 @@ class Resource:
     content: str
     added_at: str
     id: int | None = None
+    summary: str | None = None
+    key_points: list[str] = field(default_factory=list)
+    category: str | None = None
+    is_new_category: bool = False
 
 
 class ResourceStore:
@@ -42,7 +61,14 @@ class ResourceStore:
         self.db_path = Path(db_path)
         self._conn = sqlite3.connect(self.db_path)
         self._conn.execute(SCHEMA)
+        self._migrate_enrichment_columns()
         self._conn.commit()
+
+    def _migrate_enrichment_columns(self) -> None:
+        existing = {row[1] for row in self._conn.execute("PRAGMA table_info(resources)")}
+        for column, sql_type in _ENRICHMENT_COLUMNS.items():
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE resources ADD COLUMN {column} {sql_type}")
 
     def add(self, url: str, source_type: str, title: str | None, content: str) -> Resource:
         added_at = datetime.now(timezone.utc).isoformat()
@@ -61,14 +87,43 @@ class ResourceStore:
             added_at=added_at,
         )
 
+    def set_enrichment(
+        self,
+        resource_id: int,
+        summary: str,
+        key_points: list[str],
+        category: str,
+        is_new_category: bool,
+    ) -> None:
+        self._conn.execute(
+            "UPDATE resources SET summary = ?, key_points = ?, category = ?, is_new_category = ? "
+            "WHERE id = ?",
+            (summary, json.dumps(key_points), category, int(is_new_category), resource_id),
+        )
+        self._conn.commit()
+
     def list(self) -> list[Resource]:
         rows = self._conn.execute(
-            "SELECT id, url, source_type, title, content, added_at FROM resources ORDER BY added_at"
+            "SELECT id, url, source_type, title, content, added_at, "
+            "summary, key_points, category, is_new_category "
+            "FROM resources ORDER BY added_at"
         ).fetchall()
-        return [
-            Resource(id=r[0], url=r[1], source_type=r[2], title=r[3], content=r[4], added_at=r[5])
-            for r in rows
-        ]
+        return [self._row_to_resource(r) for r in rows]
+
+    @staticmethod
+    def _row_to_resource(row: tuple) -> Resource:
+        return Resource(
+            id=row[0],
+            url=row[1],
+            source_type=row[2],
+            title=row[3],
+            content=row[4],
+            added_at=row[5],
+            summary=row[6],
+            key_points=json.loads(row[7]) if row[7] else [],
+            category=row[8],
+            is_new_category=bool(row[9]),
+        )
 
     def close(self) -> None:
         self._conn.close()
