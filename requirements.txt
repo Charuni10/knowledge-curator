@@ -1,3 +1,4 @@
 trafilatura>=1.9
 youtube-transcript-api>=0.6
 requests>=2.31
+python-dotenv>=1.0

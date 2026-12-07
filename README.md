@@ -25,7 +25,7 @@ an organized, queryable study plan.
 
 ## Status
 
-Early build. Current milestone: summarization & categorization.
+Early build. Current milestone: topic graph & study-path generation.
 
 - [x] Project scaffold
 - [x] Blog ingestion (`trafilatura`)
@@ -33,7 +33,7 @@ Early build. Current milestone: summarization & categorization.
 - [x] Local SQLite storage for raw ingested resources
 - [x] LLM summarization + auto-categorization (pluggable backend — free/local via Ollama by default, OpenAI supported)
 - [x] Manual-paste ingestion path for LinkedIn posts (no public scraping API)
-- [ ] Neo4j topic graph + study-path generation
+- [x] Topic prerequisite graph + study-path generation (pluggable backend — free/local JSON file by default, Neo4j supported)
 - [ ] RAG chat over saved resources
 - [ ] MCP server (add/search/study-path tools)
 - [ ] Simple dashboard (React)
@@ -58,6 +58,9 @@ python -m knowledge_curator add "https://example.com/some-post" --skip-llm
 
 # List what's been saved so far, with category and summary
 python -m knowledge_curator list
+
+# Show saved resources grouped by topic, in prerequisite-first study order
+python -m knowledge_curator study-path
 ```
 
 Ingested resources (title, source, raw extracted text, summary, key points, category) are
@@ -83,6 +86,30 @@ export KC_LLM_PROVIDER=openai
 
 Adding another provider (Azure OpenAI, Bedrock, ...) means implementing the one-method
 `LLMClient` protocol and registering it in `llm/factory.py` — no other code changes.
+
+### Topic graph backend
+
+Study-path generation runs through a swappable `TopicGraphClient` interface
+(`src/knowledge_curator/graph/`). Default is a local **JSON file** (`graph.json`) —
+no setup, no external service. To use Neo4j instead:
+
+```bash
+pip install neo4j
+```
+
+Run a local Neo4j instance — either [Neo4j Desktop](https://neo4j.com/download/)
+(create a Local DBMS, set a password, start it) or Docker
+(`docker run -p 7474:7474 -p 7687:7687 neo4j`) — then copy `.env.example` to `.env`
+and fill in your connection details:
+
+```
+KC_GRAPH_PROVIDER=neo4j
+NEO4J_URI=neo4j://127.0.0.1:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=...
+```
+
+`.env` is loaded automatically (and gitignored — never commit it).
 
 ## Development
 

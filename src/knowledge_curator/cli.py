@@ -4,12 +4,17 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections import defaultdict
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 from knowledge_curator.enrich import enrich_resource
+from knowledge_curator.graph import get_graph_client
 from knowledge_curator.ingest import extract_blog, extract_youtube
 from knowledge_curator.llm import get_client
 from knowledge_curator.models import Resource, ResourceStore
+from knowledge_curator.study_path import generate_study_path, place_new_topic, seed_taxonomy
 
 
 def _classify_url(url: str) -> str:
@@ -100,6 +105,46 @@ def list_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def study_path_command(args: argparse.Namespace) -> int:
+    store = ResourceStore(args.db)
+    resources = store.list()
+    store.close()
+
+    categories = sorted({r.category for r in resources if r.category})
+    if not categories:
+        print("no categorized resources yet — run `add` without --skip-llm first")
+        return 0
+
+    graph_client = get_graph_client()
+    seed_taxonomy(graph_client)
+
+    existing_topics = set(graph_client.topics())
+    new_categories = [c for c in categories if c not in existing_topics]
+    if new_categories:
+        llm_client = get_client()
+        for category in new_categories:
+            place_new_topic(category, graph_client, llm_client)
+
+    order = generate_study_path(graph_client)
+
+    by_category: dict[str, list[Resource]] = defaultdict(list)
+    for resource in resources:
+        if resource.category:
+            by_category[resource.category].append(resource)
+
+    print("Recommended study order:")
+    position = 1
+    for topic in order:
+        items = by_category.get(topic)
+        if not items:
+            continue
+        print(f"{position}. {topic}")
+        for resource in items:
+            print(f"   - {resource.title or resource.url}")
+        position += 1
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="knowledge_curator")
     parser.add_argument("--db", default="knowledge.db", help="path to the SQLite store")
@@ -128,10 +173,16 @@ def build_parser() -> argparse.ArgumentParser:
     list_parser = subparsers.add_parser("list", help="list saved resources")
     list_parser.set_defaults(func=list_command)
 
+    study_path_parser = subparsers.add_parser(
+        "study-path", help="show saved resources in recommended prerequisite order"
+    )
+    study_path_parser.set_defaults(func=study_path_command)
+
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    load_dotenv()
     parser = build_parser()
     args = parser.parse_args(argv)
     return args.func(args)
