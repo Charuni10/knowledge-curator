@@ -25,7 +25,7 @@ an organized, queryable study plan.
 
 ## Status
 
-Early build. Current milestone: topic graph & study-path generation.
+Early build. Current milestone: RAG chat over saved resources.
 
 - [x] Project scaffold
 - [x] Blog ingestion (`trafilatura`)
@@ -34,7 +34,7 @@ Early build. Current milestone: topic graph & study-path generation.
 - [x] LLM summarization + auto-categorization (pluggable backend — free/local via Ollama by default, OpenAI supported)
 - [x] Manual-paste ingestion path for LinkedIn posts (no public scraping API)
 - [x] Topic prerequisite graph + study-path generation (pluggable backend — free/local JSON file by default, Neo4j supported)
-- [ ] RAG chat over saved resources
+- [x] RAG chat over saved resources (chunking + embeddings + cosine retrieval, pluggable backend — free/local via Ollama by default, OpenAI supported)
 - [ ] MCP server (add/search/study-path tools)
 - [ ] Simple dashboard (React)
 - [ ] Opik evaluation suite + CI
@@ -61,6 +61,9 @@ python -m knowledge_curator list
 
 # Show saved resources grouped by topic, in prerequisite-first study order
 python -m knowledge_curator study-path
+
+# Ask a question grounded only in what you've saved
+python -m knowledge_curator ask "what have I saved about MCP?"
 ```
 
 Ingested resources (title, source, raw extracted text, summary, key points, category) are
@@ -110,6 +113,21 @@ NEO4J_PASSWORD=...
 ```
 
 `.env` is loaded automatically (and gitignored — never commit it).
+
+### Embedding backend
+
+RAG retrieval runs through a swappable `EmbeddingClient` interface
+(`src/knowledge_curator/embeddings/`). Default is **Ollama** (`nomic-embed-text`),
+running locally for free:
+
+```bash
+ollama pull nomic-embed-text   # one-time
+```
+
+Chunks and their embeddings are stored in `knowledge.db` alongside each resource;
+retrieval is brute-force cosine similarity (fine at personal-library scale, no vector
+DB needed). To use OpenAI embeddings instead, set `KC_EMBEDDING_PROVIDER=openai`
+(same `OPENAI_API_KEY` as the LLM backend).
 
 ## Development
 

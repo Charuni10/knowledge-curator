@@ -9,11 +9,13 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from knowledge_curator.embeddings import get_embedding_client
 from knowledge_curator.enrich import enrich_resource
 from knowledge_curator.graph import get_graph_client
 from knowledge_curator.ingest import extract_blog, extract_youtube
 from knowledge_curator.llm import get_client
 from knowledge_curator.models import Resource, ResourceStore
+from knowledge_curator.rag import answer_question, embed_resource
 from knowledge_curator.study_path import generate_study_path, place_new_topic, seed_taxonomy
 
 
@@ -47,6 +49,15 @@ def _enrich_and_report(resource: Resource, store: ResourceStore, skip_llm: bool)
     new_tag = " (new category)" if enrichment.is_new_category else ""
     print(f"  category: {enrichment.category}{new_tag}")
     print(f"  summary: {enrichment.summary}")
+
+    try:
+        embedding_client = get_embedding_client()
+        chunk_count = embed_resource(resource, embedding_client, store)
+    except RuntimeError as exc:
+        print(f"  warning: embedding skipped ({exc})", file=sys.stderr)
+        return
+
+    print(f"  embedded {chunk_count} chunk(s) for search/chat")
 
 
 def add_command(args: argparse.Namespace) -> int:
@@ -145,6 +156,28 @@ def study_path_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def ask_command(args: argparse.Namespace) -> int:
+    store = ResourceStore(args.db)
+
+    try:
+        embedding_client = get_embedding_client()
+        llm_client = get_client()
+        answer = answer_question(args.question, store, embedding_client, llm_client, top_k=args.top_k)
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        store.close()
+        return 1
+
+    store.close()
+
+    print(answer.text)
+    if answer.sources:
+        print("\nSources:")
+        for resource in answer.sources:
+            print(f"  - {resource.title or resource.url} ({resource.url})")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="knowledge_curator")
     parser.add_argument("--db", default="knowledge.db", help="path to the SQLite store")
@@ -177,6 +210,11 @@ def build_parser() -> argparse.ArgumentParser:
         "study-path", help="show saved resources in recommended prerequisite order"
     )
     study_path_parser.set_defaults(func=study_path_command)
+
+    ask_parser = subparsers.add_parser("ask", help="ask a question over your saved resources")
+    ask_parser.add_argument("question")
+    ask_parser.add_argument("--top-k", type=int, default=5, help="number of chunks to retrieve")
+    ask_parser.set_defaults(func=ask_command)
 
     return parser
 

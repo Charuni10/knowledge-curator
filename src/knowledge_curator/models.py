@@ -28,6 +28,14 @@ CREATE TABLE IF NOT EXISTS resources (
     category TEXT,
     is_new_category INTEGER
 );
+
+CREATE TABLE IF NOT EXISTS chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    resource_id INTEGER NOT NULL,
+    chunk_index INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    embedding TEXT NOT NULL
+);
 """
 
 # Columns added after the original Week 1 schema. Added via ALTER TABLE so an
@@ -54,13 +62,22 @@ class Resource:
     is_new_category: bool = False
 
 
+@dataclass
+class Chunk:
+    id: int
+    resource_id: int
+    chunk_index: int
+    text: str
+    embedding: list[float]
+
+
 class ResourceStore:
     """Thin wrapper around a SQLite database of ingested resources."""
 
     def __init__(self, db_path: Path | str = DEFAULT_DB_PATH):
         self.db_path = Path(db_path)
         self._conn = sqlite3.connect(self.db_path)
-        self._conn.execute(SCHEMA)
+        self._conn.executescript(SCHEMA)
         self._migrate_enrichment_columns()
         self._conn.commit()
 
@@ -124,6 +141,35 @@ class ResourceStore:
             category=row[8],
             is_new_category=bool(row[9]),
         )
+
+    def replace_chunks(
+        self, resource_id: int, chunk_texts: list[str], embeddings: list[list[float]]
+    ) -> None:
+        """Replace all stored chunks for a resource (idempotent re-embedding)."""
+        self._conn.execute("DELETE FROM chunks WHERE resource_id = ?", (resource_id,))
+        self._conn.executemany(
+            "INSERT INTO chunks (resource_id, chunk_index, text, embedding) VALUES (?, ?, ?, ?)",
+            [
+                (resource_id, index, text, json.dumps(embedding))
+                for index, (text, embedding) in enumerate(zip(chunk_texts, embeddings))
+            ],
+        )
+        self._conn.commit()
+
+    def all_chunks(self) -> list[Chunk]:
+        rows = self._conn.execute(
+            "SELECT id, resource_id, chunk_index, text, embedding FROM chunks"
+        ).fetchall()
+        return [
+            Chunk(
+                id=row[0],
+                resource_id=row[1],
+                chunk_index=row[2],
+                text=row[3],
+                embedding=json.loads(row[4]),
+            )
+            for row in rows
+        ]
 
     def close(self) -> None:
         self._conn.close()
