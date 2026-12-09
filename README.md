@@ -25,7 +25,7 @@ an organized, queryable study plan.
 
 ## Status
 
-Early build. Current milestone: RAG chat over saved resources.
+Early build. Current milestone: MCP server.
 
 - [x] Project scaffold
 - [x] Blog ingestion (`trafilatura`)
@@ -35,7 +35,7 @@ Early build. Current milestone: RAG chat over saved resources.
 - [x] Manual-paste ingestion path for LinkedIn posts (no public scraping API)
 - [x] Topic prerequisite graph + study-path generation (pluggable backend — free/local JSON file by default, Neo4j supported)
 - [x] RAG chat over saved resources (chunking + embeddings + cosine retrieval, pluggable backend — free/local via Ollama by default, OpenAI supported)
-- [ ] MCP server (add/search/study-path tools)
+- [x] MCP server (`add_resource`, `search_knowledge`, `get_study_path` tools for any MCP-compatible assistant)
 - [ ] Simple dashboard (React)
 - [ ] Opik evaluation suite + CI
 
@@ -128,6 +128,36 @@ Chunks and their embeddings are stored in `knowledge.db` alongside each resource
 retrieval is brute-force cosine similarity (fine at personal-library scale, no vector
 DB needed). To use OpenAI embeddings instead, set `KC_EMBEDDING_PROVIDER=openai`
 (same `OPENAI_API_KEY` as the LLM backend).
+
+## MCP server
+
+Exposes three tools — `add_resource`, `search_knowledge`, `get_study_path` — so any
+MCP-compatible assistant (Claude Desktop, Claude Code) can use this project directly
+instead of going through the CLI.
+
+Run it directly to check it starts:
+
+```bash
+python -m knowledge_curator.mcp_server
+```
+
+To wire it into Claude Desktop, add to its MCP config (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "knowledge-curator": {
+      "command": "E:\\knowledge-curator\\.venv\\Scripts\\python.exe",
+      "args": ["-m", "knowledge_curator.mcp_server"],
+      "cwd": "E:\\knowledge-curator"
+    }
+  }
+}
+```
+
+(Adjust the Python path to wherever your virtualenv lives.) All tools gracefully
+return a JSON `error` field rather than crashing if a backend — Ollama, Neo4j — is
+unreachable, so a flaky local service degrades the response instead of the whole call.
 
 ## Development
 

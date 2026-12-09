@@ -12,17 +12,11 @@ from dotenv import load_dotenv
 from knowledge_curator.embeddings import get_embedding_client
 from knowledge_curator.enrich import enrich_resource
 from knowledge_curator.graph import get_graph_client
-from knowledge_curator.ingest import extract_blog, extract_youtube
+from knowledge_curator.ingest import classify_url, extract_blog, extract_youtube
 from knowledge_curator.llm import get_client
 from knowledge_curator.models import Resource, ResourceStore
 from knowledge_curator.rag import answer_question, embed_resource
 from knowledge_curator.study_path import generate_study_path, place_new_topic, seed_taxonomy
-
-
-def _classify_url(url: str) -> str:
-    if "youtube.com" in url or "youtu.be" in url:
-        return "youtube"
-    return "blog"
 
 
 def _enrich_and_report(resource: Resource, store: ResourceStore, skip_llm: bool) -> None:
@@ -61,7 +55,7 @@ def _enrich_and_report(resource: Resource, store: ResourceStore, skip_llm: bool)
 
 
 def add_command(args: argparse.Namespace) -> int:
-    source_type = _classify_url(args.url)
+    source_type = classify_url(args.url)
 
     try:
         if source_type == "youtube":
@@ -126,17 +120,23 @@ def study_path_command(args: argparse.Namespace) -> int:
         print("no categorized resources yet — run `add` without --skip-llm first")
         return 0
 
-    graph_client = get_graph_client()
-    seed_taxonomy(graph_client)
+    try:
+        graph_client = get_graph_client()
+        seed_taxonomy(graph_client)
 
-    existing_topics = set(graph_client.topics())
-    new_categories = [c for c in categories if c not in existing_topics]
-    if new_categories:
-        llm_client = get_client()
-        for category in new_categories:
-            place_new_topic(category, graph_client, llm_client)
+        existing_topics = set(graph_client.topics())
+        new_categories = [c for c in categories if c not in existing_topics]
+        if new_categories:
+            llm_client = get_client()
+            for category in new_categories:
+                place_new_topic(category, graph_client, llm_client)
 
-    order = generate_study_path(graph_client)
+        order = generate_study_path(graph_client)
+    except Exception as exc:
+        # Broad on purpose: the graph backend (e.g. the neo4j driver) raises its
+        # own exception hierarchy, not RuntimeError, when it can't connect.
+        print(f"error: study path unavailable ({exc})", file=sys.stderr)
+        return 1
 
     by_category: dict[str, list[Resource]] = defaultdict(list)
     for resource in resources:
