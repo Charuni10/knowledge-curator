@@ -3,3 +3,4 @@ youtube-transcript-api>=0.6
 requests>=2.31
 python-dotenv>=1.0
 mcp>=2.0
+opik>=2.0

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -11,6 +12,13 @@ from dotenv import load_dotenv
 
 from knowledge_curator.embeddings import get_embedding_client
 from knowledge_curator.enrich import enrich_resource
+from knowledge_curator.eval import (
+    OpikHallucinationScorer,
+    OpikRelevanceScorer,
+    run_categorization_eval,
+    run_retrieval_eval,
+    run_summarization_eval,
+)
 from knowledge_curator.graph import get_graph_client
 from knowledge_curator.ingest import classify_url, extract_blog, extract_youtube
 from knowledge_curator.llm import get_client
@@ -178,6 +186,37 @@ def ask_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def eval_command(args: argparse.Namespace) -> int:
+    """Run the Opik evaluation suite: summarization faithfulness, categorization
+    accuracy, and retrieval relevance, against this project's own pipeline.
+    Needs Ollama running locally (judge model + embeddings + enrichment)."""
+    judge_model = os.environ.get("KC_EVAL_JUDGE_MODEL", "ollama/mistral")
+    llm_client = get_client()
+    embedding_client = get_embedding_client()
+
+    reports = {
+        "summarization (hallucination)": run_summarization_eval(
+            llm_client, OpikHallucinationScorer(judge_model)
+        ),
+        "categorization (accuracy)": run_categorization_eval(llm_client),
+        "retrieval (relevance)": run_retrieval_eval(
+            llm_client, embedding_client, OpikRelevanceScorer(judge_model)
+        ),
+    }
+
+    all_passed = True
+    for name, report in reports.items():
+        print(f"\n{name}: {report.pass_rate:.0%} pass rate")
+        for result in report.results:
+            status = "PASS" if result.passed else "FAIL"
+            print(f"  [{status}] {result.name}  score={result.score:.2f}  latency={result.latency_seconds:.2f}s")
+            if not result.passed:
+                print(f"         reason: {result.reason}")
+                all_passed = False
+
+    return 0 if all_passed else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="knowledge_curator")
     parser.add_argument("--db", default="knowledge.db", help="path to the SQLite store")
@@ -215,6 +254,11 @@ def build_parser() -> argparse.ArgumentParser:
     ask_parser.add_argument("question")
     ask_parser.add_argument("--top-k", type=int, default=5, help="number of chunks to retrieve")
     ask_parser.set_defaults(func=ask_command)
+
+    eval_parser = subparsers.add_parser(
+        "eval", help="run the Opik evaluation suite (needs Ollama running)"
+    )
+    eval_parser.set_defaults(func=eval_command)
 
     return parser
 

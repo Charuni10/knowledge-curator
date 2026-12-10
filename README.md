@@ -25,7 +25,7 @@ an organized, queryable study plan.
 
 ## Status
 
-Early build. Current milestone: MCP server.
+Early build. Current milestone: Opik evaluation suite.
 
 - [x] Project scaffold
 - [x] Blog ingestion (`trafilatura`)
@@ -36,8 +36,8 @@ Early build. Current milestone: MCP server.
 - [x] Topic prerequisite graph + study-path generation (pluggable backend — free/local JSON file by default, Neo4j supported)
 - [x] RAG chat over saved resources (chunking + embeddings + cosine retrieval, pluggable backend — free/local via Ollama by default, OpenAI supported)
 - [x] MCP server (`add_resource`, `search_knowledge`, `get_study_path` tools for any MCP-compatible assistant)
+- [x] Opik evaluation suite (hallucination, categorization accuracy, retrieval relevance, latency — against a real judge LLM, no API key or Opik account needed)
 - [ ] Simple dashboard (React)
-- [ ] Opik evaluation suite + CI
 
 ## Usage
 
@@ -158,6 +158,22 @@ To wire it into Claude Desktop, add to its MCP config (`claude_desktop_config.js
 (Adjust the Python path to wherever your virtualenv lives.) All tools gracefully
 return a JSON `error` field rather than crashing if a backend — Ollama, Neo4j — is
 unreachable, so a flaky local service degrades the response instead of the whole call.
+
+## Evaluation suite
+
+Scores this project's own pipeline — not a toy example — on the same dimensions as
+a production Opik eval suite: summarization faithfulness (Hallucination), categorization
+accuracy (exact match against a small golden set), retrieval relevance (AnswerRelevance),
+and latency. Runs entirely locally via Ollama as the judge LLM — no API key, no Opik
+account needed (`track=False`).
+
+```bash
+python -m knowledge_curator eval
+```
+
+The harness logic itself (case iteration, pass/fail thresholds, latency timing) is unit
+tested with fake scorers and runs in CI on every push; the live run against a real judge
+LLM is a local-only step since CI has no Ollama instance to call.
 
 ## Development
 
