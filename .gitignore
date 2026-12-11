@@ -5,5 +5,7 @@ venv/
 *.egg-info/
 .pytest_cache/
 knowledge.db
+knowledge_curator_app.db
+backend/backend_data/
 graph.json
 .env

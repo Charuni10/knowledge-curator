@@ -37,7 +37,10 @@ Early build. Current milestone: Opik evaluation suite.
 - [x] RAG chat over saved resources (chunking + embeddings + cosine retrieval, pluggable backend — free/local via Ollama by default, OpenAI supported)
 - [x] MCP server (`add_resource`, `search_knowledge`, `get_study_path` tools for any MCP-compatible assistant)
 - [x] Opik evaluation suite (hallucination, categorization accuracy, retrieval relevance, latency — against a real judge LLM, no API key or Opik account needed)
-- [ ] Simple dashboard (React)
+- [x] Web app auth backend ([backend/](backend/) — FastAPI + SQLAlchemy + SQLite, register/login/refresh/logout)
+- [x] Web app core domain API (add/list resources, study-path, ask, category-edit — all per-user)
+- [ ] CLI/MCP migrated to be thin clients of this one backend (single source of truth)
+- [ ] React frontend
 
 ## Usage
 
