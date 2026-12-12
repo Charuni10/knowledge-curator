@@ -1,38 +1,44 @@
-import json
-
 import knowledge_curator.mcp_server as mcp_server
-from knowledge_curator.graph.memory_client import MemoryGraphClient
-from knowledge_curator.models import ResourceStore
+from knowledge_curator.api_client import ApiError, NotLoggedInError
 
 
-class FakeLLMClient:
-    def __init__(self, response: str):
-        self.response = response
+class FakeApiClient:
+    def __init__(self):
+        self.add_resource_result = None
+        self.ask_result = None
+        self.study_path_result = None
+        self.raise_error: Exception | None = None
 
-    def complete(self, prompt: str, system: str | None = None) -> str:
-        return self.response
+    def add_resource(self, url=None, text=None, title=None):
+        if self.raise_error:
+            raise self.raise_error
+        return self.add_resource_result
+
+    def ask(self, question, resource_id=None, top_k=5):
+        if self.raise_error:
+            raise self.raise_error
+        return self.ask_result
+
+    def get_study_path(self):
+        if self.raise_error:
+            raise self.raise_error
+        return self.study_path_result
 
 
-class FakeEmbeddingClient:
-    def embed(self, text: str) -> list[float]:
-        return [float(len(text) % 7), 1.0]
+def _resource(title="A LinkedIn Post", url="https://www.linkedin.com/posts/example", category="RAG", summary="a short summary"):
+    return {
+        "id": "res-1",
+        "title": title,
+        "url": url,
+        "category": category,
+        "summary": summary,
+    }
 
 
-def _enrichment_response(category="RAG", is_new_category=False) -> str:
-    return json.dumps(
-        {
-            "summary": "a short summary",
-            "key_points": ["point one", "point two"],
-            "category": category,
-            "is_new_category": is_new_category,
-        }
-    )
-
-
-def test_add_resource_with_manual_content(tmp_path, monkeypatch):
-    mcp_server.DB_PATH = str(tmp_path / "test.db")
-    monkeypatch.setattr(mcp_server, "get_client", lambda: FakeLLMClient(_enrichment_response()))
-    monkeypatch.setattr(mcp_server, "get_embedding_client", lambda: FakeEmbeddingClient())
+def test_add_resource_with_manual_content(monkeypatch):
+    fake = FakeApiClient()
+    fake.add_resource_result = _resource()
+    monkeypatch.setattr(mcp_server, "_client", lambda: fake)
 
     result = mcp_server.add_resource(
         url="https://www.linkedin.com/posts/example",
@@ -43,32 +49,36 @@ def test_add_resource_with_manual_content(tmp_path, monkeypatch):
     assert result["title"] == "A LinkedIn Post"
     assert result["category"] == "RAG"
     assert result["summary"] == "a short summary"
-    assert result["chunks_embedded"] == 1
     assert "error" not in result
-    assert "enrichment_warning" not in result
 
 
-def test_add_resource_surfaces_fetch_errors_without_crashing(tmp_path, monkeypatch):
-    mcp_server.DB_PATH = str(tmp_path / "test.db")
+def test_add_resource_surfaces_errors_without_crashing(monkeypatch):
+    fake = FakeApiClient()
+    fake.raise_error = ApiError(400, "could not fetch content")
+    monkeypatch.setattr(mcp_server, "_client", lambda: fake)
 
     result = mcp_server.add_resource(url="https://example.com/this-domain-should-not-resolve-xyz")
 
     assert "error" in result
 
 
-def test_search_knowledge_returns_grounded_answer_with_sources(tmp_path, monkeypatch):
-    db_path = tmp_path / "test.db"
-    mcp_server.DB_PATH = str(db_path)
+def test_add_resource_surfaces_not_logged_in(monkeypatch):
+    fake = FakeApiClient()
+    fake.raise_error = NotLoggedInError("not logged in -- run `knowledge_curator login` first")
+    monkeypatch.setattr(mcp_server, "_client", lambda: fake)
 
-    store = ResourceStore(db_path)
-    resource = store.add("https://example.com/mcp", "blog", "MCP Explainer", "MCP tools for agents")
-    from knowledge_curator.rag import embed_resource
+    result = mcp_server.add_resource(url="https://example.com/x")
 
-    embed_resource(resource, FakeEmbeddingClient(), store)
-    store.close()
+    assert "not logged in" in result["error"]
 
-    monkeypatch.setattr(mcp_server, "get_client", lambda: FakeLLMClient("MCP lets agents call tools."))
-    monkeypatch.setattr(mcp_server, "get_embedding_client", lambda: FakeEmbeddingClient())
+
+def test_search_knowledge_returns_grounded_answer_with_sources(monkeypatch):
+    fake = FakeApiClient()
+    fake.ask_result = {
+        "text": "MCP lets agents call tools.",
+        "sources": [{"title": "MCP Explainer", "url": "https://example.com/mcp"}],
+    }
+    monkeypatch.setattr(mcp_server, "_client", lambda: fake)
 
     result = mcp_server.search_knowledge(question="what is MCP?")
 
@@ -76,42 +86,50 @@ def test_search_knowledge_returns_grounded_answer_with_sources(tmp_path, monkeyp
     assert result["sources"] == [{"title": "MCP Explainer", "url": "https://example.com/mcp"}]
 
 
-def test_search_knowledge_with_nothing_saved(tmp_path, monkeypatch):
-    mcp_server.DB_PATH = str(tmp_path / "test.db")
-    monkeypatch.setattr(mcp_server, "get_client", lambda: FakeLLMClient("should not be called"))
-    monkeypatch.setattr(mcp_server, "get_embedding_client", lambda: FakeEmbeddingClient())
+def test_search_knowledge_with_nothing_saved(monkeypatch):
+    fake = FakeApiClient()
+    fake.ask_result = {"text": "Nothing saved yet to answer from.", "sources": []}
+    monkeypatch.setattr(mcp_server, "_client", lambda: fake)
 
     result = mcp_server.search_knowledge(question="anything")
 
     assert result["sources"] == []
 
 
-def test_get_study_path_groups_resources_by_topic_in_order(tmp_path, monkeypatch):
-    db_path = tmp_path / "test.db"
-    mcp_server.DB_PATH = str(db_path)
-
-    store = ResourceStore(db_path)
-    rag_resource = store.add("https://example.com/rag", "blog", "RAG Guide", "content")
-    store.set_enrichment(rag_resource.id, "summary", [], "RAG", False)
-    embed_resource_doc = store.add("https://example.com/embeddings", "blog", "Embeddings Primer", "content")
-    store.set_enrichment(embed_resource_doc.id, "summary", [], "Vector Databases & Embeddings", False)
-    store.close()
-
-    graph_client = MemoryGraphClient(tmp_path / "graph.json")
-    monkeypatch.setattr(mcp_server, "get_graph_client", lambda: graph_client)
+def test_get_study_path_groups_resources_by_topic_in_order(monkeypatch):
+    fake = FakeApiClient()
+    fake.study_path_result = [
+        {"topic": "Vector Databases & Embeddings", "resources": [{"title": "Embeddings Primer", "url": "https://example.com/embeddings"}]},
+        {"topic": "RAG", "resources": [{"title": "RAG Guide", "url": "https://example.com/rag"}]},
+        {"topic": "Prompt Engineering", "resources": []},
+    ]
+    monkeypatch.setattr(mcp_server, "_client", lambda: fake)
 
     result = mcp_server.get_study_path()
 
     topics = [entry["topic"] for entry in result["study_path"]]
     assert topics.index("Vector Databases & Embeddings") < topics.index("RAG")
+    assert "Prompt Engineering" not in topics  # empty topics filtered out
     rag_entry = next(e for e in result["study_path"] if e["topic"] == "RAG")
     assert rag_entry["resources"] == [{"title": "RAG Guide", "url": "https://example.com/rag"}]
 
 
-def test_get_study_path_with_nothing_categorized(tmp_path):
-    mcp_server.DB_PATH = str(tmp_path / "test.db")
+def test_get_study_path_with_nothing_categorized(monkeypatch):
+    fake = FakeApiClient()
+    fake.study_path_result = []
+    monkeypatch.setattr(mcp_server, "_client", lambda: fake)
 
     result = mcp_server.get_study_path()
 
     assert result["study_path"] == []
     assert "message" in result
+
+
+def test_get_study_path_surfaces_errors(monkeypatch):
+    fake = FakeApiClient()
+    fake.raise_error = ApiError(0, "could not reach backend")
+    monkeypatch.setattr(mcp_server, "_client", lambda: fake)
+
+    result = mcp_server.get_study_path()
+
+    assert "error" in result
